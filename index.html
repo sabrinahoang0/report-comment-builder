@@ -838,6 +838,12 @@ function generate(){
       if (!(wp < lowExtra.p)) weakest = lowExtra.a;
     }
     const weakKey = weakest ? (weaks.find(w=>w===weakest.toLowerCase()) || weaks.find(w=>weakest.toLowerCase().includes(w) || w.includes(weakest.toLowerCase())) || "") : "";
+    // Progress uses the strongest area's own mark level when it is higher than the overall grade
+    let progGrade = grade;
+    if (strongest){
+      const sp = pcts.find(x=>x.a===strongest).p, lv = levelFrom(sp, "85, 70, 55, 40");
+      if ("ABCDE".includes(grade) && lv < grade) progGrade = lv;
+    }
     const f = {grade, area: strongest, weak: ""};
     const sel = {};
     for (const k of bank.order){
@@ -846,8 +852,9 @@ function generate(){
         else sel[k] = rotate(k+grade, candidatesFor(bank, k, {grade, area:"", weak:""}).filter(o=>!weakOf(o.label) && o.label!=="Focus" && o.label!=="Organisation"));
         continue;
       }
-      let c = candidatesFor(bank, k, extraGrade[k] ? {...f, grade: extraGrade[k]} : f);
+      let c = candidatesFor(bank, k, extraGrade[k] ? {...f, grade: extraGrade[k]} : k==="progress" ? {...f, grade: progGrade} : f);
       if (k==="opening" && distract){ const nc = c.filter(o=>!conflictWord(o.text)); if (nc.length) c = nc; }
+      if (!c.length && k==="progress") c = candidatesFor(bank, k, {grade: progGrade, area:"", weak:""});
       if (!c.length && k==="progress") c = candidatesFor(bank, k, {grade, area:"", weak:""});
       sel[k] = rotate(k+grade+(k==="progress"?strongest:""), c);
       if (sel[k]===undefined) delete sel[k];
