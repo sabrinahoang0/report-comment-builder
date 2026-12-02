@@ -296,7 +296,7 @@ let BANKS = (()=>{ try { return JSON.parse(localStorage.getItem("rcb-banks")) ||
 const PART_NAMES = {opening:"Opening", participation:"Participation", progress:"Progress", script:"Script", reflection:"Reflection"};
 const STOP = new Set("a an the and of in to is has his her him he she himself herself which may help with for this as on at be by or all are was its it that their when from can about most some any more very also".split(" "));
 const $ = id => document.getElementById(id);
-const state = {bank:null, pron:"she", distract:"", focus:true, manual:null, typing:false, sel:{}, showAll:{}, addons:{}, addonText:{}, list:[], current:"", editing:null};
+const state = {bank:null, pron:"she", distract:"", focus:true, weakExtras:[], manual:null, typing:false, sel:{}, showAll:{}, addons:{}, addonText:{}, list:[], current:"", editing:null};
 const store = {
   get(k){ try{ return JSON.parse(localStorage.getItem("rcb-"+k)); }catch(e){ return null; } },
   set(k,v){ try{ localStorage.setItem("rcb-"+k, JSON.stringify(v)); return true; }catch(e){ return false; } },
@@ -347,12 +347,33 @@ const DISTRACT = {some:", however, {he_she} can sometimes be distracted.", often
 function applyDistract(t, d){ if (!d) return t; return t.replace(DISTRACT_RE, ".").replace(/\.$/, DISTRACT[d]); }
 const CONFLICT_RE = /\b(engaged|committed|diligent|conscientious|dedicated|studious|focused)\b/i;
 function conflictWord(t){ const m = t.match(CONFLICT_RE); return m ? m[1].toLowerCase() : ""; }
-function addFocus(t){
-  if (/focus/i.test(t)) return t;
+function addEncourage(t, phrases){
+  phrases = phrases.filter(Boolean); if (!phrases.length) return t;
   return t.replace(/is encouraged to (.*)/, (m, rest)=>{
     const first = rest.split(",")[0];
-    return "is encouraged to stay focused" + (/ and /.test(first) ? ", " : " and ") + rest;
+    const list = / and (regularly |carefully )?(revise|seek|practise|maintain|act|rehearse|establish|develop|submit|improve|use|read|proofread)\b/.test(first);
+    return "is encouraged to " + phrases.join(", ") + (list ? ", " : " and ") + rest;
   });
+}
+function addFocus(t){ return /focus/i.test(t) ? t : addEncourage(t, ["stay focused"]); }
+/* short clause for a weak extra part (for example Hiragana), taken from the bank's own "Weak <part>" Reflection */
+function weakClause(bank, name, t){
+  const o = (bank.parts.reflection||[]).find(x=>weakOf(x.label)===name.toLowerCase()); if (!o) return "";
+  const m = o.text.match(/is encouraged to (.*?)(?:,| which)/); if (!m) return "";
+  let ph = m[1].trim();
+  const vm = ph.match(/\b(revise|practise|review)\b/);
+  if (vm && new RegExp("\\b"+vm[1]+"\\b").test(t)){
+    const alt = ["revise","practise","review"].find(v=>!new RegExp("\\b"+v+"\\b").test(t));
+    if (alt) ph = ph.replace(vm[0], alt);
+  }
+  return ph;
+}
+function weakExtraNames(bank){ return extraParts(bank).map(k=>partLabel(bank,k)).filter(n=>(bank.parts.reflection||[]).some(o=>weakOf(o.label)===n.toLowerCase())); }
+function reflectionExtras(bank, t, ctx){
+  const ph = [];
+  if (ctx.distract && ctx.focus && !/focus/i.test(t)) ph.push("stay focused");
+  for (const n of (ctx.weakExtras||[])){ const s = weakClause(bank, n, t); if (s && !t.includes(s) && !ph.includes(s)) ph.push(s); }
+  return addEncourage(t, ph);
 }
 function pronMap(p){ return p==="he" ? {he_she:"he",his_her:"his",him_her:"him",himself_herself:"himself"} : {he_she:"she",his_her:"her",him_her:"her",himself_herself:"herself"}; }
 function fillWith(t, name, pron){ const p = pronMap(pron); return t.replace(/\{first_name\}/g, name || "Student").replace(/\{(he_she|his_her|him_her|himself_herself)\}/g, (m,k)=>p[k]); }
@@ -371,7 +392,7 @@ function assembleFor(bank, sel, ctx){
     let t = bank.parts[k][sel[k]].text;
     if (k==="opening") opening = t;
     if (k==="participation") t = applyDistract(t, ctx.distract);
-    if (k==="reflection" && ctx.distract && ctx.focus) t = addFocus(t);
+    if (k==="reflection") t = reflectionExtras(bank, t, ctx);
     if (k==="progress" && /demonstrated/.test(opening) && /has demonstrated/.test(t)){
       t = t.replace("has demonstrated","has shown");
       notes.push({t:"Changed “has demonstrated” to “has shown” in Progress, because the Opening already says “demonstrated”.",info:true});
@@ -414,7 +435,7 @@ function repeatsIn(text, name){
 
 /* ---------- one-student view ---------- */
 function filters(){ return {grade:$("grade").value, area:$("area").value, weak:$("weak").value}; }
-function ctxNow(){ return {name:$("name").value.trim(), pron:state.pron, distract:state.distract, focus:state.focus, addons:state.addons, addonText:state.addonText}; }
+function ctxNow(){ return {name:$("name").value.trim(), pron:state.pron, distract:state.distract, focus:state.focus, weakExtras:state.weakExtras, addons:state.addons, addonText:state.addonText}; }
 function partTitle(k){ return (state.bank.titles && state.bank.titles[k]) || PART_NAMES[k] || k; }
 function pickDefaults(force){
   if (!state.bank) return;
@@ -478,6 +499,12 @@ function renderParts(){
     sec.innerHTML = `<h2><span><span class="num">${n}</span>${esc(partTitle(k))}</span><button type="button" class="showall">${all?"Show matches only":"Show all "+state.bank.parts[k].length}</button></h2><div class="opts" role="radiogroup" aria-label="${esc(partTitle(k))}"></div>`;
     sec.querySelector(".showall").addEventListener("click", ()=>{ state.showAll[k]=!all; renderParts(); });
     const box = sec.querySelector(".opts");
+    if (k==="reflection") weakExtraNames(state.bank).forEach((nm,ix)=>{
+      const sl = document.createElement("label"); sl.className = "addon"; sl.htmlFor = "weakX"+ix;
+      sl.innerHTML = `<input type="checkbox" id="weakX${ix}" ${state.weakExtras.includes(nm)?"checked":""}><span><span class="lab" style="display:block;font-size:.78rem;font-weight:700;color:var(--muted)">Weak ${esc(nm)}</span><span style="font-size:.95rem">Add a short ${esc(nm)} clause to the grade's Reflection</span></span>`;
+      sl.querySelector("input").addEventListener("change", e=>{ state.weakExtras = e.target.checked ? [...state.weakExtras, nm] : state.weakExtras.filter(x=>x!==nm); render(); });
+      box.before(sl); sl.style.marginBottom = "8px";
+    });
     if (k==="reflection" && ctx.distract){
       const fl = document.createElement("label"); fl.className = "addon"; fl.htmlFor = "focusOn";
       fl.innerHTML = `<input type="checkbox" id="focusOn" ${state.focus?"checked":""}><span><span class="lab" style="display:block;font-size:.78rem;font-weight:700;color:var(--muted)">Distracted in class</span><span style="font-size:.95rem">Add a focus comment to the Reflection (“…is encouraged to stay focused and…”)</span></span>`;
@@ -488,7 +515,7 @@ function renderParts(){
     opts.forEach(o=>{
       const id = `${k}-${o.i}`;
       const row = document.createElement("label"); row.className = "opt"+(state.sel[k]===o.i?" on":""); row.htmlFor = id;
-      const shown = k==="participation" ? applyDistract(o.text, ctx.distract) : (k==="reflection" && ctx.distract && ctx.focus) ? addFocus(o.text) : o.text;
+      const shown = k==="participation" ? applyDistract(o.text, ctx.distract) : k==="reflection" ? reflectionExtras(state.bank, o.text, ctx) : o.text;
       row.innerHTML = `<input type="radio" name="${k}" id="${id}" ${state.sel[k]===o.i?"checked":""}><span><span class="lab">${esc(o.label)}</span><span class="txt">${esc(cap(fillWith(shown, ctx.name, ctx.pron)))}</span></span>`;
       row.querySelector("input").addEventListener("change", ()=>{ state.sel[k]=o.i; renderParts(); renderOutput(); });
       box.appendChild(row);
@@ -831,13 +858,10 @@ function generate(){
         if (avg - low.p >= 10) weakest = low.a;
       }
     }
-    // an extra part's Weak Reflection is only for a mark at C level or below
-    const lowExtra = extraP.filter(x=>"CDE".includes(x.g) && weaks.some(w=>w===x.a.toLowerCase())).sort((x,y)=>x.p-y.p)[0];
-    if (lowExtra){
-      const wp = weakest ? (pcts.find(x=>x.a===weakest)||{}).p : Infinity;
-      if (!(wp < lowExtra.p)) weakest = lowExtra.a;
-    }
+    // an extra part (for example Hiragana) marked C or below keeps the grade's Reflection and adds a short clause to it
+    const weakExtras = extraP.filter(x=>"CDE".includes(x.g) && weaks.some(w=>w===x.a.toLowerCase())).map(x=>x.a);
     const weakKey = weakest ? (weaks.find(w=>w===weakest.toLowerCase()) || weaks.find(w=>weakest.toLowerCase().includes(w) || w.includes(weakest.toLowerCase())) || "") : "";
+    if (weakExtras.length) weakest = [weakest, ...weakExtras].filter(Boolean).join(", ");
     // Progress uses the strongest area's own mark level when it is higher than the overall grade
     let progGrade = grade;
     if (strongest){
@@ -860,7 +884,7 @@ function generate(){
       if (sel[k]===undefined) delete sel[k];
     }
     const addons = {}; if (late && lateIdx>-1) addons[lateIdx] = true;
-    const ctx = {name, pron, distract, focus: $("mbFocus").checked, addons, addonText:{}};
+    const ctx = {name, pron, distract, focus: $("mbFocus").checked, weakExtras, addons, addonText:{}};
     // avoid repeated words: try the other Openings (and the grade's other Reflections) for this grade
     const score = s => repeatsIn(assembleFor(bank, s, ctx).text, name).length;
     if (score(sel)){
@@ -909,7 +933,7 @@ function editResult(i){
   state.editing = i;
   $("course").value = state.bank.id;
   $("name").value = r.name;
-  setPron(r.pron); setDistract(r.distract); state.focus = r.ctx.focus !== false;
+  setPron(r.pron); setDistract(r.distract); state.focus = r.ctx.focus !== false; state.weakExtras = r.ctx.weakExtras || [];
   $("grade").value = r.grade;
   loadBank(true);
   $("area").value = r.strongest || "";
@@ -925,7 +949,7 @@ function endEdit(save){
     const r = mb.results[i];
     r.text = state.current; r.edited = true; r.sel = {...state.sel};
     r.ctx = {...ctxNow(), addons:{...state.addons}, addonText: JSON.parse(JSON.stringify(state.addonText))};
-    r.grade = $("grade").value; r.pron = state.pron; r.distract = state.distract; r.ctx.focus = state.focus;
+    r.grade = $("grade").value; r.pron = state.pron; r.distract = state.distract; r.ctx.focus = state.focus; r.ctx.weakExtras = state.weakExtras;
     renderResults(); saveMb();
   }
   state.editing = null; $("editBar").hidden = true; showTab("mb");
